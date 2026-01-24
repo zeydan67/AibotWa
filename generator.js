@@ -1,0 +1,372 @@
+const fs = require('fs');
+const path = require('path');
+
+const folders = ['Config', 'Services', 'Shortcut'];
+const files = {};
+
+files['Config/features_config.py'] = `# Configuration for Autroll Tools
+# Edit ini untuk mengatur fitur
+
+# Scroll Settings
+SCROLL_SPEED = 80
+SCROLL_DELAY = 1.2
+AUTO_SCROLL_ENABLED = True
+
+# Video Settings
+AUTO_PLAY_VIDEO = True
+VIDEO_WAIT_FINISH = True
+FORCE_FULLSCREEN_VIDEO = True
+
+# Tab Settings
+AUTO_OPEN_INTERNAL_TABS = True
+EXCLUDE_SELECTORS = 'header, nav, footer, aside, .header, .site-header, .main-header, .navbar, .navigation, .footer, .sidebar, .breadcrumb, .menu, [class*="nav-menu"], [class*="top-menu"], [class*="manage"], [class*="kelola"], [class*="account"], [class*="profile"], [class*="modal"], [class*="popup"], [id*="nav"], [id*="footer"], [role="navigation"], [role="menubar"], [role="banner"], [role="complementary"]'
+
+# Navigation Settings
+AUTO_CONTINUE_NEXT_PAGE = True
+SKIP_SURVEYS = True
+`;
+
+files['Config/ui_config.js'] = `module.exports = {
+    colors: {
+        primary: '#00ccff',
+        success: '#00ff00',
+        error: '#ff0000',
+        warning: '#ffff00',
+        info: '#ffffff'
+    },
+    banners: {
+        main: "AUTROLL PRO - AUTO SCROLL TOOLS"
+    }
+};`;
+
+files['Services/browser_service.js'] = `const { exec } = require('child_process');
+const puppeteer = require('puppeteer-core');
+const path = require('path');
+const os = require('os');
+const utils = require('./utils');
+
+class BrowserService {
+    static async launchWithRemoteDebugging(browserPath, url) {
+        const browserName = path.basename(browserPath);
+        console.log("Peringatan: Pastikan " + browserName + " sudah ditutup sebelum memulai.");
+
+        const userDataDir = path.join(os.tmpdir(), 'autroll_profile');
+        const command = '"' + browserPath + '" --remote-debugging-port=9222 --user-data-dir="' + userDataDir + '" "' + url + '"';
+
+        exec(command, (err) => {
+            if (err) console.log("Info: Browser process ended.");
+        });
+
+        console.log("Menghubungkan ke browser...");
+        for (let i = 0; i < 15; i++) {
+            try {
+                const browser = await puppeteer.connect({
+                    browserURL: 'http://localhost:9222',
+                    defaultViewport: null
+                });
+                console.log("Berhasil Terhubung!");
+                return browser;
+            } catch (e) {
+                await utils.sleep(2000);
+                process.stdout.write(".");
+            }
+        }
+        return null;
+    }
+}
+module.exports = BrowserService;`;
+
+files['Services/scroll_service.js'] = `async function scrollStep(page, config) {
+    if (!config.AUTO_SCROLL_ENABLED) return false;
+    const isBottom = await page.evaluate((distance) => {
+        window.scrollBy(0, distance);
+        return (window.innerHeight + window.pageYOffset) >= (document.documentElement.scrollHeight - 2);
+    }, config.SCROLL_SPEED || 100);
+
+    await new Promise(r => setTimeout(r, (config.SCROLL_DELAY || 1) * 1000));
+    return isBottom;
+}
+module.exports = { scrollStep };`;
+
+files['Services/video_service.js'] = `const utils = require('./utils');
+async function handleVideos(page, config) {
+    if (!config.AUTO_PLAY_VIDEO) return;
+
+    const videoData = await page.evaluate((excludeSelectors) => {
+        const vids = Array.from(document.querySelectorAll('video, iframe[src*="youtube"], iframe[src*="vimeo"], iframe[src*="dailymotion"], [class*="player"]'));
+        return vids.map((v, i) => {
+            const rect = v.getBoundingClientRect();
+            const isVisible = rect.top >= 0 && rect.bottom <= (window.innerHeight || document.documentElement.clientHeight);
+            const isExcluded = excludeSelectors && v.closest(excludeSelectors);
+            return { index: i, isVisible: isVisible && !isExcluded, tagName: v.tagName };
+        });
+    }, config.EXCLUDE_SELECTORS);
+
+    for (const vid of videoData) {
+        if (vid.isVisible) {
+            console.log("[!] Video terdeteksi. Memproses...");
+            try {
+                await page.evaluate(async (index, forceFS) => {
+                    const elements = document.querySelectorAll('video, iframe[src*="youtube"], iframe[src*="vimeo"], iframe[src*="dailymotion"], [class*="player"]');
+                    const el = elements[index];
+                    if (el.tagName === 'VIDEO') {
+                        await el.play().catch(() => {});
+                        if (forceFS && el.requestFullscreen) el.requestFullscreen().catch(() => {});
+                    } else {
+                        el.scrollIntoView();
+                        el.focus();
+                    }
+                }, vid.index, config.FORCE_FULLSCREEN_VIDEO);
+
+                if (config.VIDEO_WAIT_FINISH) {
+                    await utils.sleep(10000);
+                    await page.evaluate(() => {
+                        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+                    });
+                }
+            } catch (e) {}
+        }
+    }
+}
+module.exports = { handleVideos };`;
+
+files['Services/tab_service.js'] = `async function handleInternalTabs(page, config) {
+    if (!config.AUTO_OPEN_INTERNAL_TABS) return;
+
+    await page.evaluate((excludeSelectors) => {
+        const selectors = '[role="tab"], .accordion-header, .tab-link, summary, [class*="tab-"]:not([class*="nav"]):not([class*="menu"]), [id*="tab-"]:not([id*="nav"]):not([id*="menu"])';
+        const tabs = Array.from(document.querySelectorAll(selectors));
+
+        tabs.forEach(tab => {
+            const rect = tab.getBoundingClientRect();
+            const isVisible = rect.top >= 0 && rect.bottom <= (window.innerHeight || document.documentElement.clientHeight);
+            const isExcluded = excludeSelectors && tab.closest(excludeSelectors);
+
+            // Additional check to avoid common navigation/menu elements
+            const hasPopup = tab.getAttribute('aria-haspopup') === 'true';
+            const isNavLink = tab.tagName === 'A' && (tab.getAttribute('href') && !tab.getAttribute('href').startsWith('#') && !tab.getAttribute('href').startsWith('javascript'));
+
+            if (isVisible && !tab.hasAttribute('data-autroll-opened') && !isExcluded && !hasPopup && !isNavLink) {
+                tab.click();
+                tab.setAttribute('data-autroll-opened', 'true');
+            }
+        });
+    }, config.EXCLUDE_SELECTORS);
+}
+module.exports = { handleInternalTabs };`;
+
+files['Services/navigation_service.js'] = `async function handleNextPage(page, config) {
+    if (!config.AUTO_CONTINUE_NEXT_PAGE) return false;
+
+    const found = await page.evaluate((excludeSelectors) => {
+        const terms = ['next', 'selanjutnya', 'lanjut', 'berikutnya', 'halaman berikut', '>', '»'];
+        const elements = Array.from(document.querySelectorAll('a, button, [role="button"], span'));
+
+        const nextBtn = elements.find(el => {
+            const text = (el.innerText || '').toLowerCase().trim();
+            const rel = (el.getAttribute('rel') || '').toLowerCase();
+            const matchesText = terms.some(t => text === t || (text.length < 20 && text.includes(t)));
+            const matchesRel = rel === 'next';
+            const isVisible = el.offsetWidth > 0 && el.offsetHeight > 0;
+            const isExcluded = excludeSelectors && el.closest(excludeSelectors);
+            return (matchesText || matchesRel) && isVisible && !isExcluded;
+        });
+
+        if (nextBtn) {
+            nextBtn.click();
+            return true;
+        }
+        return false;
+    }, config.EXCLUDE_SELECTORS);
+
+    if (found) {
+        console.log("[+] Berpindah ke halaman berikutnya...");
+        try {
+            await page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 15000 }).catch(() => {});
+        } catch (e) {}
+        return true;
+    }
+    return false;
+}
+module.exports = { handleNextPage };`;
+
+files['Services/utils.js'] = `module.exports = {
+    sleep: (ms) => new Promise(r => setTimeout(r, ms)),
+    parsePyConfig: (content) => {
+        const config = {};
+        content.split('\\n').forEach(line => {
+            if (line.trim() && !line.startsWith('#') && line.includes('=')) {
+                const parts = line.split('=');
+                const key = parts[0].trim();
+                const value = parts.slice(1).join('=').trim();
+                if (value === 'True') config[key] = true;
+                else if (value === 'False') config[key] = false;
+                else if (!isNaN(value)) config[key] = Number(value);
+                else config[key] = value.replace(/['"]/g, '');
+            }
+        });
+        return config;
+    }
+};`;
+
+files['main.js'] = `const fs = require('fs');
+const path = require('path');
+const chalk = require('chalk');
+const inquirer = require('inquirer');
+const readline = require('readline');
+const { execSync } = require('child_process');
+const BrowserService = require('./Services/browser_service');
+const scrollService = require('./Services/scroll_service');
+const videoService = require('./Services/video_service');
+const tabService = require('./Services/tab_service');
+const navService = require('./Services/navigation_service');
+const utils = require('./Services/utils');
+const uiConfig = require('./Config/ui_config');
+
+let isPaused = false;
+let shouldExit = false;
+
+function checkAdmin() {
+    try {
+        execSync('net session', { stdio: 'ignore' });
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+async function main() {
+    console.clear();
+    console.log(chalk.hex(uiConfig.colors.primary).bold("\\n========================================"));
+    console.log(chalk.hex(uiConfig.colors.primary).bold("      " + uiConfig.banners.main));
+    console.log(chalk.hex(uiConfig.colors.primary).bold("========================================\\n"));
+
+    if (!checkAdmin()) {
+        console.log(chalk.red.bold("[!] PERINGATAN: Jalankan CMD/Powershell sebagai ADMINISTRATOR agar tools jalan sempurna!\\n"));
+    }
+
+    const pyConfigPath = path.join(__dirname, 'Config', 'features_config.py');
+    const config = utils.parsePyConfig(fs.readFileSync(pyConfigPath, 'utf8'));
+
+    const { bc } = await inquirer.prompt([{ type: 'list', name: 'bc', message: 'Pilih Browser:', choices: ['Chrome', 'Edge', 'Brave', 'Custom Path'] }]);
+
+    let exe = '';
+    if (bc === 'Custom Path') {
+        const { customPath } = await inquirer.prompt([{ type: 'input', name: 'customPath', message: 'Masukkan Path Browser Executable:' }]);
+        exe = customPath;
+    } else {
+        if (bc === 'Chrome') exe = 'C:\\\\\\\\Program Files\\\\\\\\Google\\\\\\\\Chrome\\\\\\\\Application\\\\\\\\chrome.exe';
+        else if (bc === 'Edge') exe = 'C:\\\\\\\\Program Files (x86)\\\\\\\\Microsoft\\\\\\\\Edge\\\\\\\\Application\\\\\\\\msedge.exe';
+        else if (bc === 'Brave') exe = 'C:\\\\\\\\Program Files\\\\\\\\BraveSoftware\\\\\\\\Brave-Browser\\\\\\\\Application\\\\\\\\brave.exe';
+    }
+
+    const { url } = await inquirer.prompt([{ type: 'input', name: 'url', message: 'Masukkan URL Website:', default: 'https://www.google.com' }]);
+
+    const browser = await BrowserService.launchWithRemoteDebugging(exe, url);
+    if (!browser) {
+        console.log(chalk.red("\\n[!] Gagal terhubung. Pastikan browser sudah ditutup total sebelum menjalankan tools."));
+        return;
+    }
+
+    const page = (await browser.pages())[0];
+
+    console.log(chalk.yellow("\\n[i] Browser terdeteksi dan siap."));
+    const { startConfirm } = await inquirer.prompt([{ type: 'confirm', name: 'startConfirm', message: 'Tools siap dimulai. Jalankan sekarang?', default: true }]);
+
+    if (!startConfirm) {
+        console.log(chalk.blue("Dibatalkan oleh pengguna."));
+        return;
+    }
+
+    readline.emitKeypressEvents(process.stdin);
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+
+    process.stdin.on('keypress', (str, key) => {
+        if (key.name === 'p') {
+            isPaused = !isPaused;
+            console.log(isPaused ? chalk.yellow("\\n[PAUSED] Tekan 'P' lagi untuk lanjut...") : chalk.green("\\n[RESUMED] Melanjutkan scroll..."));
+        } else if (key.name === 'q' || (key.ctrl && key.name === 'c')) {
+            shouldExit = true;
+            console.log(chalk.red("\\n[EXIT] Mengakhiri sesi tools..."));
+            process.exit();
+        }
+    });
+
+    console.log(chalk.green.bold("\\n[RUNNING] Autroll sedang berjalan!"));
+    console.log(chalk.cyan("Petunjuk: Tekan 'P' untuk Pause/Resume, Tekan 'Q' untuk Berhenti.\\n"));
+
+    while (!shouldExit) {
+        if (!isPaused) {
+            try {
+                await videoService.handleVideos(page, config);
+                await tabService.handleInternalTabs(page, config);
+
+                const reachedBottom = await scrollService.scrollStep(page, config);
+
+                if (reachedBottom) {
+                    const moved = await navService.handleNextPage(page, config);
+                    if (!moved) {
+                        console.log(chalk.blue("\\n[i] Halaman terakhir tercapai. Selesai."));
+                        break;
+                    }
+                    await utils.sleep(3000);
+                }
+            } catch (err) {
+                console.log(chalk.red("\\n[!] Terjadi error di website: " + err.message));
+                console.log(chalk.yellow("Mencoba bertahan..."));
+                await utils.sleep(5000);
+            }
+        } else {
+            await utils.sleep(1000);
+        }
+    }
+
+    console.log(chalk.hex(uiConfig.colors.success).bold("\\nSesi selesai. Browser tetap terbuka untuk Anda."));
+}
+
+main().catch(console.error);`;
+
+files['ErrorFix.md'] = `# Panduan Perbaikan Error (Full Fix)
+
+1. **Browser Langsung Tertutup Otomatis**:
+   - FIX: Pastikan Anda menutup browser (Chrome/Edge/Brave) secara total melalui Task Manager sebelum menjalankan 'Run.bat'.
+
+2. **Fitur Tidak Berjalan/Kedetek**:
+   - FIX: Jalankan CMD atau Powershell sebagai **ADMINISTRATOR**.
+
+3. **Gagal Connect (Timeout)**:
+   - FIX: Pastikan tidak ada firewall yang memblokir port 9222.
+`;
+
+files['StepInstall.md'] = `# Panduan Instalasi & Penggunaan (Step by Step)
+
+1. **Install Node.js** (v16+) dan **Python**.
+2. Jalankan: \`npm install\`
+3. Klik kanan 'Run.bat' -> Run as Administrator.
+4. **KONTROL**:
+   - Tekan **P** untuk Pause.
+   - Tekan **Q** untuk End.
+`;
+
+files['Run.bat'] = `@echo off\ntitle Autroll Pro Launcher\nnode main.js\npause`;
+
+files['Shortcut/CreateShortcut.vbs'] = 'Set oWS = WScript.CreateObject("WScript.Shell")\nsLinkFile = oWS.CurrentDirectory & "\\\\Autroll.lnk"\nSet oLink = oWS.CreateShortcut(sLinkFile)\noLink.TargetPath = oWS.CurrentDirectory & "\\\\..\\\\Run.bat"\noLink.WorkingDirectory = oWS.CurrentDirectory & "\\\\.."\noLink.Save';
+
+files['package.json'] = `{
+  "name": "autroll-pro",
+  "version": "1.1.0",
+  "dependencies": {
+    "puppeteer-core": "^21.0.0",
+    "chalk": "^4.1.2",
+    "inquirer": "^8.2.4"
+  }
+}`;
+
+async function generate() {
+    console.log("Memulai pembuatan folder...");
+    folders.forEach(f => { if (!fs.existsSync(f)) fs.mkdirSync(f); });
+    console.log("Menulis file-file codingan...");
+    for (const f in files) fs.writeFileSync(f, files[f]);
+    console.log("Tools Autroll Pro Berhasil Dibuat Sempurna!");
+}
+generate();
