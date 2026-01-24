@@ -122,25 +122,27 @@ async function main() {
                     break;
                 }
 
-                const isFinal = await page.evaluate(() => {
-                    const finalTerms = ['networking basics course final exam', 'final exam', 'ujian akhir kursus', 'course completed', 'congratulations', 'certificate of completion'];
-                    const bodyText = document.body.innerText.toLowerCase();
-                    const titleText = document.title.toLowerCase();
-                    return finalTerms.some(term => bodyText.includes(term) || titleText.includes(term));
-                });
+                // Global try-catch for frame evaluation errors
+                let isFinal = false;
+                try {
+                    isFinal = await page.evaluate(() => {
+                        const finalTerms = ['networking basics course final exam', 'final exam', 'ujian akhir kursus', 'course completed', 'congratulations', 'certificate of completion'];
+                        const bodyText = document.body.innerText.toLowerCase();
+                        const titleText = document.title.toLowerCase();
+                        return finalTerms.some(term => bodyText.includes(term) || titleText.includes(term));
+                    });
+                } catch (e) {
+                    // Possible navigation or detached frame
+                }
 
                 if (isFinal) {
                     console.log(chalk.green.bold("\n[SUCCESS] Target tercapai (Final Exam Selesai). Tools berhenti otomatis."));
                     break;
                 }
 
-                // Handle interactions
-                try {
-                    await videoService.handleVideos(page, config);
-                    await tabService.handleInternalTabs(page, config);
-                } catch (interactErr) {
-                    // Non-critical interaction error
-                }
+                // Interaction Services with their own internal error handling
+                await videoService.handleVideos(page, config);
+                await tabService.handleInternalTabs(page, config);
 
                 const reachedBottom = await scrollService.scrollStep(page, config);
 
@@ -159,9 +161,11 @@ async function main() {
                     await utils.sleep(3000);
                 }
             } catch (err) {
-                console.log(chalk.red("\n[!] Terjadi error di website: " + err.message));
-                console.log(chalk.yellow("Mencoba bertahan..."));
-                await utils.sleep(5000);
+                // Silently handle context destruction or detachment, only log significant errors
+                if (!err.message.includes('Execution context was destroyed') && !err.message.includes('detached')) {
+                    console.log(chalk.red("\n[!] Terjadi error: " + err.message));
+                }
+                await utils.sleep(2000);
             }
         } else {
             await utils.sleep(1000);

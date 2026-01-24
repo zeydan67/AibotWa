@@ -4,6 +4,7 @@ async function handleInternalTabs(page, config) {
     for (const frame of page.frames()) {
         try {
             await frame.evaluate((excludeSelectors) => {
+                // Focus on common tab-like selectors but exclude generic ones if possible
                 const selectors = '[role="tab"], .accordion-header, .tab-link, summary, [class*="tab-"], [id*="tab-"]';
                 const tabs = Array.from(document.querySelectorAll(selectors));
 
@@ -13,8 +14,12 @@ async function handleInternalTabs(page, config) {
                         const isVisible = rect.width > 0 && rect.height > 0 &&
                                         rect.top >= 0 && rect.bottom <= (window.innerHeight || document.documentElement.clientHeight);
 
-                        // Check if it's excluded by selector
-                        const isExcluded = excludeSelectors && tab.closest(excludeSelectors);
+                        // Check if it's excluded by selector or by parent navigation tags
+                        const isExcluded = (excludeSelectors && tab.closest(excludeSelectors)) ||
+                                           tab.closest('nav') ||
+                                           tab.getAttribute('role') === 'menuitem' ||
+                                           tab.closest('[role="navigation"]') ||
+                                           tab.closest('[role="menubar"]');
 
                         // Check if it's already been clicked
                         const hasBeenClicked = tab.hasAttribute('data-autroll-opened');
@@ -29,7 +34,7 @@ async function handleInternalTabs(page, config) {
                 });
             }, config.EXCLUDE_SELECTORS);
         } catch (e) {
-            // Detached frame or other frame-level error
+            // Detached frame
         }
     }
 }

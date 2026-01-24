@@ -19,6 +19,7 @@ async function handleNextPage(page, config) {
                         const title = (el.getAttribute('title') || '').toLowerCase();
                         const rel = (el.getAttribute('rel') || '').toLowerCase();
                         const cls = typeof el.className === 'string' ? el.className.toLowerCase() : '';
+                        const role = el.getAttribute('role') || '';
 
                         const matchesText = terms.some(t =>
                             text === t ||
@@ -29,7 +30,14 @@ async function handleNextPage(page, config) {
 
                         const matchesRel = rel === 'next' || cls.includes('next-button') || cls.includes('btn-next') || cls.includes('next-btn');
                         const isVisible = el.offsetWidth > 0 && el.offsetHeight > 0;
-                        const isExcluded = excludeSelectors && el.closest(excludeSelectors);
+
+                        // Strict exclusion: exclude if inside navigation containers or if it is a menu item
+                        const isExcluded = (excludeSelectors && el.closest(excludeSelectors)) ||
+                                           el.closest('nav') ||
+                                           role === 'menuitem' ||
+                                           el.closest('[role="navigation"]') ||
+                                           el.closest('[role="menubar"]') ||
+                                           el.closest('ul') && (cls.includes('menu') || cls.includes('nav'));
 
                         return (matchesText || matchesRel) && isVisible && !isExcluded;
                     } catch (e) {
@@ -51,7 +59,6 @@ async function handleNextPage(page, config) {
     if (found) {
         console.log("[+] Berpindah ke halaman berikutnya...");
         try {
-            // Wait for potential navigation or content change
             await Promise.race([
                 page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 8000 }),
                 new Promise(r => setTimeout(r, 5000))

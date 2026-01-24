@@ -19,7 +19,7 @@ FORCE_FULLSCREEN_VIDEO = True
 
 # Tab Settings
 AUTO_OPEN_INTERNAL_TABS = True
-EXCLUDE_SELECTORS = '.v-toolbar, .v-navigation-drawer, .header, .navbar, [role="banner"], [role="navigation"], .course-header, .v-app-bar, .v-footer, .v-tabs-bar, .ic-app-header, #left-side, .navigation, .sidebar, .v-list, .menu-content, .nav-menu, .v-navigation-drawer__content'
+EXCLUDE_SELECTORS = '.v-toolbar, .v-navigation-drawer, .header, .navbar, [role="banner"], [role="navigation"], .course-header, .v-app-bar, .v-footer, .v-tabs-bar, .ic-app-header, #left-side, .navigation, .sidebar, .v-list, .menu-content, .nav-menu, .v-navigation-drawer__content, .v-breadcrumbs, #breadcrumbs, .ic-app-nav-menu, .ic-app-header__secondary'
 
 # Navigation Settings
 AUTO_CONTINUE_NEXT_PAGE = True
@@ -208,6 +208,7 @@ files['Services/tab_service.js'] = `async function handleInternalTabs(page, conf
     for (const frame of page.frames()) {
         try {
             await frame.evaluate((excludeSelectors) => {
+                // Focus on common tab-like selectors but exclude generic ones if possible
                 const selectors = '[role="tab"], .accordion-header, .tab-link, summary, [class*="tab-"], [id*="tab-"]';
                 const tabs = Array.from(document.querySelectorAll(selectors));
 
@@ -217,8 +218,12 @@ files['Services/tab_service.js'] = `async function handleInternalTabs(page, conf
                         const isVisible = rect.width > 0 && rect.height > 0 &&
                                         rect.top >= 0 && rect.bottom <= (window.innerHeight || document.documentElement.clientHeight);
 
-                        // Check if it's excluded by selector
-                        const isExcluded = excludeSelectors && tab.closest(excludeSelectors);
+                        // Check if it's excluded by selector or by parent navigation tags
+                        const isExcluded = (excludeSelectors && tab.closest(excludeSelectors)) ||
+                                           tab.closest('nav') ||
+                                           tab.getAttribute('role') === 'menuitem' ||
+                                           tab.closest('[role="navigation"]') ||
+                                           tab.closest('[role="menubar"]');
 
                         // Check if it's already been clicked
                         const hasBeenClicked = tab.hasAttribute('data-autroll-opened');
@@ -233,7 +238,7 @@ files['Services/tab_service.js'] = `async function handleInternalTabs(page, conf
                 });
             }, config.EXCLUDE_SELECTORS);
         } catch (e) {
-            // Detached frame or other frame-level error
+            // Detached frame
         }
     }
 }
@@ -260,6 +265,7 @@ files['Services/navigation_service.js'] = `async function handleNextPage(page, c
                         const title = (el.getAttribute('title') || '').toLowerCase();
                         const rel = (el.getAttribute('rel') || '').toLowerCase();
                         const cls = typeof el.className === 'string' ? el.className.toLowerCase() : '';
+                        const role = el.getAttribute('role') || '';
 
                         const matchesText = terms.some(t =>
                             text === t ||
@@ -270,7 +276,14 @@ files['Services/navigation_service.js'] = `async function handleNextPage(page, c
 
                         const matchesRel = rel === 'next' || cls.includes('next-button') || cls.includes('btn-next') || cls.includes('next-btn');
                         const isVisible = el.offsetWidth > 0 && el.offsetHeight > 0;
-                        const isExcluded = excludeSelectors && el.closest(excludeSelectors);
+
+                        // Strict exclusion: exclude if inside navigation containers or if it is a menu item
+                        const isExcluded = (excludeSelectors && el.closest(excludeSelectors)) ||
+                                           el.closest('nav') ||
+                                           role === 'menuitem' ||
+                                           el.closest('[role="navigation"]') ||
+                                           el.closest('[role="menubar"]') ||
+                                           el.closest('ul') && (cls.includes('menu') || cls.includes('nav'));
 
                         return (matchesText || matchesRel) && isVisible && !isExcluded;
                     } catch (e) {
@@ -292,7 +305,6 @@ files['Services/navigation_service.js'] = `async function handleNextPage(page, c
     if (found) {
         console.log("[+] Berpindah ke halaman berikutnya...");
         try {
-            // Wait for potential navigation or content change
             await Promise.race([
                 page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 8000 }),
                 new Promise(r => setTimeout(r, 5000))
@@ -447,25 +459,27 @@ async function main() {
                     break;
                 }
 
-                const isFinal = await page.evaluate(() => {
-                    const finalTerms = ['networking basics course final exam', 'final exam', 'ujian akhir kursus', 'course completed', 'congratulations', 'certificate of completion'];
-                    const bodyText = document.body.innerText.toLowerCase();
-                    const titleText = document.title.toLowerCase();
-                    return finalTerms.some(term => bodyText.includes(term) || titleText.includes(term));
-                });
+                // Global try-catch for frame evaluation errors
+                let isFinal = false;
+                try {
+                    isFinal = await page.evaluate(() => {
+                        const finalTerms = ['networking basics course final exam', 'final exam', 'ujian akhir kursus', 'course completed', 'congratulations', 'certificate of completion'];
+                        const bodyText = document.body.innerText.toLowerCase();
+                        const titleText = document.title.toLowerCase();
+                        return finalTerms.some(term => bodyText.includes(term) || titleText.includes(term));
+                    });
+                } catch (e) {
+                    // Possible navigation or detached frame
+                }
 
                 if (isFinal) {
                     console.log(chalk.green.bold("\\n[SUCCESS] Target tercapai (Final Exam Selesai). Tools berhenti otomatis."));
                     break;
                 }
 
-                // Handle interactions
-                try {
-                    await videoService.handleVideos(page, config);
-                    await tabService.handleInternalTabs(page, config);
-                } catch (interactErr) {
-                    // Non-critical interaction error
-                }
+                // Interaction Services with their own internal error handling
+                await videoService.handleVideos(page, config);
+                await tabService.handleInternalTabs(page, config);
 
                 const reachedBottom = await scrollService.scrollStep(page, config);
 
@@ -484,9 +498,11 @@ async function main() {
                     await utils.sleep(3000);
                 }
             } catch (err) {
-                console.log(chalk.red("\\n[!] Terjadi error di website: " + err.message));
-                console.log(chalk.yellow("Mencoba bertahan..."));
-                await utils.sleep(5000);
+                // Silently handle context destruction or detachment, only log significant errors
+                if (!err.message.includes('Execution context was destroyed') && !err.message.includes('detached')) {
+                    console.log(chalk.red("\\n[!] Terjadi error: " + err.message));
+                }
+                await utils.sleep(2000);
             }
         } else {
             await utils.sleep(1000);

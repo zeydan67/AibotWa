@@ -13,7 +13,7 @@ FORCE_FULLSCREEN_VIDEO = True
 
 # Tab Settings
 AUTO_OPEN_INTERNAL_TABS = True
-EXCLUDE_SELECTORS = '.v-toolbar, .v-navigation-drawer, .header, .navbar, [role="banner"], [role="navigation"], .course-header, .v-app-bar, .v-footer, .v-tabs-bar, .ic-app-header, #left-side, .navigation, .sidebar, .v-list, .menu-content, .nav-menu, .v-navigation-drawer__content'
+EXCLUDE_SELECTORS = '.v-toolbar, .v-navigation-drawer, .header, .navbar, [role="banner"], [role="navigation"], .course-header, .v-app-bar, .v-footer, .v-tabs-bar, .ic-app-header, #left-side, .navigation, .sidebar, .v-list, .menu-content, .nav-menu, .v-navigation-drawer__content, .v-breadcrumbs, #breadcrumbs, .ic-app-nav-menu, .ic-app-header__secondary'
 
 # Navigation Settings
 AUTO_CONTINUE_NEXT_PAGE = True
