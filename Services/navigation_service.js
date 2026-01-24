@@ -1,0 +1,34 @@
+async function handleNextPage(page, config) {
+    if (!config.AUTO_CONTINUE_NEXT_PAGE) return false;
+
+    const found = await page.evaluate((excludeSelectors) => {
+        const terms = ['next', 'selanjutnya', 'lanjut', 'berikutnya', 'halaman berikut', '>', '»'];
+        const elements = Array.from(document.querySelectorAll('a, button, [role="button"], span'));
+
+        const nextBtn = elements.find(el => {
+            const text = (el.innerText || '').toLowerCase().trim();
+            const rel = (el.getAttribute('rel') || '').toLowerCase();
+            const matchesText = terms.some(t => text === t || (text.length < 20 && text.includes(t)));
+            const matchesRel = rel === 'next';
+            const isVisible = el.offsetWidth > 0 && el.offsetHeight > 0;
+            const isExcluded = excludeSelectors && el.closest(excludeSelectors);
+            return (matchesText || matchesRel) && isVisible && !isExcluded;
+        });
+
+        if (nextBtn) {
+            nextBtn.click();
+            return true;
+        }
+        return false;
+    }, config.EXCLUDE_SELECTORS);
+
+    if (found) {
+        console.log("[+] Berpindah ke halaman berikutnya...");
+        try {
+            await page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 15000 }).catch(() => {});
+        } catch (e) {}
+        return true;
+    }
+    return false;
+}
+module.exports = { handleNextPage };

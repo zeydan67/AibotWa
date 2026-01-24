@@ -1,0 +1,116 @@
+const fs = require('fs');
+const path = require('path');
+const chalk = require('chalk');
+const inquirer = require('inquirer');
+const readline = require('readline');
+const { execSync } = require('child_process');
+const BrowserService = require('./Services/browser_service');
+const scrollService = require('./Services/scroll_service');
+const videoService = require('./Services/video_service');
+const tabService = require('./Services/tab_service');
+const navService = require('./Services/navigation_service');
+const utils = require('./Services/utils');
+const uiConfig = require('./Config/ui_config');
+
+let isPaused = false;
+let shouldExit = false;
+
+function checkAdmin() {
+    try {
+        execSync('net session', { stdio: 'ignore' });
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+async function main() {
+    console.clear();
+    console.log(chalk.hex(uiConfig.colors.primary).bold("\n========================================"));
+    console.log(chalk.hex(uiConfig.colors.primary).bold("      " + uiConfig.banners.main));
+    console.log(chalk.hex(uiConfig.colors.primary).bold("========================================\n"));
+
+    if (!checkAdmin()) {
+        console.log(chalk.red.bold("[!] PERINGATAN: Jalankan CMD/Powershell sebagai ADMINISTRATOR agar tools jalan sempurna!\n"));
+    }
+
+    const pyConfigPath = path.join(__dirname, 'Config', 'features_config.py');
+    const config = utils.parsePyConfig(fs.readFileSync(pyConfigPath, 'utf8'));
+
+    const { bc } = await inquirer.prompt([{ type: 'list', name: 'bc', message: 'Pilih Browser:', choices: ['Chrome', 'Edge', 'Brave', 'Custom Path'] }]);
+
+    let exe = '';
+    if (bc === 'Custom Path') {
+        const { customPath } = await inquirer.prompt([{ type: 'input', name: 'customPath', message: 'Masukkan Path Browser Executable:' }]);
+        exe = customPath;
+    } else {
+        if (bc === 'Chrome') exe = 'C:\\\\Program Files\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe';
+        else if (bc === 'Edge') exe = 'C:\\\\Program Files (x86)\\\\Microsoft\\\\Edge\\\\Application\\\\msedge.exe';
+        else if (bc === 'Brave') exe = 'C:\\\\Program Files\\\\BraveSoftware\\\\Brave-Browser\\\\Application\\\\brave.exe';
+    }
+
+    const { url } = await inquirer.prompt([{ type: 'input', name: 'url', message: 'Masukkan URL Website:', default: 'https://www.google.com' }]);
+
+    const browser = await BrowserService.launchWithRemoteDebugging(exe, url);
+    if (!browser) {
+        console.log(chalk.red("\n[!] Gagal terhubung. Pastikan browser sudah ditutup total sebelum menjalankan tools."));
+        return;
+    }
+
+    const page = (await browser.pages())[0];
+
+    console.log(chalk.yellow("\n[i] Browser terdeteksi dan siap."));
+    const { startConfirm } = await inquirer.prompt([{ type: 'confirm', name: 'startConfirm', message: 'Tools siap dimulai. Jalankan sekarang?', default: true }]);
+
+    if (!startConfirm) {
+        console.log(chalk.blue("Dibatalkan oleh pengguna."));
+        return;
+    }
+
+    readline.emitKeypressEvents(process.stdin);
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+
+    process.stdin.on('keypress', (str, key) => {
+        if (key.name === 'p') {
+            isPaused = !isPaused;
+            console.log(isPaused ? chalk.yellow("\n[PAUSED] Tekan 'P' lagi untuk lanjut...") : chalk.green("\n[RESUMED] Melanjutkan scroll..."));
+        } else if (key.name === 'q' || (key.ctrl && key.name === 'c')) {
+            shouldExit = true;
+            console.log(chalk.red("\n[EXIT] Mengakhiri sesi tools..."));
+            process.exit();
+        }
+    });
+
+    console.log(chalk.green.bold("\n[RUNNING] Autroll sedang berjalan!"));
+    console.log(chalk.cyan("Petunjuk: Tekan 'P' untuk Pause/Resume, Tekan 'Q' untuk Berhenti.\n"));
+
+    while (!shouldExit) {
+        if (!isPaused) {
+            try {
+                await videoService.handleVideos(page, config);
+                await tabService.handleInternalTabs(page, config);
+
+                const reachedBottom = await scrollService.scrollStep(page, config);
+
+                if (reachedBottom) {
+                    const moved = await navService.handleNextPage(page, config);
+                    if (!moved) {
+                        console.log(chalk.blue("\n[i] Halaman terakhir tercapai. Selesai."));
+                        break;
+                    }
+                    await utils.sleep(3000);
+                }
+            } catch (err) {
+                console.log(chalk.red("\n[!] Terjadi error di website: " + err.message));
+                console.log(chalk.yellow("Mencoba bertahan..."));
+                await utils.sleep(5000);
+            }
+        } else {
+            await utils.sleep(1000);
+        }
+    }
+
+    console.log(chalk.hex(uiConfig.colors.success).bold("\nSesi selesai. Browser tetap terbuka untuk Anda."));
+}
+
+main().catch(console.error);
