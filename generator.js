@@ -19,7 +19,7 @@ FORCE_FULLSCREEN_VIDEO = True
 
 # Tab Settings
 AUTO_OPEN_INTERNAL_TABS = True
-EXCLUDE_SELECTORS = '.v-toolbar, .v-navigation-drawer, .header, .navbar, [role="banner"], [role="navigation"], .course-header'
+EXCLUDE_SELECTORS = '.v-toolbar, .v-navigation-drawer, .header, .navbar, [role="banner"], [role="navigation"], .course-header, .v-app-bar, .v-footer, .v-tabs-bar, .ic-app-header, #left-side, .navigation, .sidebar, .v-list, .menu-content, .nav-menu, .v-navigation-drawer__content'
 
 # Navigation Settings
 AUTO_CONTINUE_NEXT_PAGE = True
@@ -210,19 +210,30 @@ files['Services/tab_service.js'] = `async function handleInternalTabs(page, conf
             await frame.evaluate((excludeSelectors) => {
                 const selectors = '[role="tab"], .accordion-header, .tab-link, summary, [class*="tab-"], [id*="tab-"]';
                 const tabs = Array.from(document.querySelectorAll(selectors));
-                tabs.forEach(tab => {
-                    const rect = tab.getBoundingClientRect();
-                    const isVisible = rect.top >= 0 && rect.bottom <= window.innerHeight;
-                    const isExcluded = excludeSelectors && tab.closest(excludeSelectors);
 
-                    if (isVisible && !tab.hasAttribute('data-autroll-opened') && !isExcluded) {
-                        tab.click();
-                        tab.setAttribute('data-autroll-opened', 'true');
+                tabs.forEach(tab => {
+                    try {
+                        const rect = tab.getBoundingClientRect();
+                        const isVisible = rect.width > 0 && rect.height > 0 &&
+                                        rect.top >= 0 && rect.bottom <= (window.innerHeight || document.documentElement.clientHeight);
+
+                        // Check if it's excluded by selector
+                        const isExcluded = excludeSelectors && tab.closest(excludeSelectors);
+
+                        // Check if it's already been clicked
+                        const hasBeenClicked = tab.hasAttribute('data-autroll-opened');
+
+                        if (isVisible && !hasBeenClicked && !isExcluded) {
+                            tab.click();
+                            tab.setAttribute('data-autroll-opened', 'true');
+                        }
+                    } catch (e) {
+                        // Ignore individual tab errors
                     }
                 });
             }, config.EXCLUDE_SELECTORS);
         } catch (e) {
-            // Detached frame
+            // Detached frame or other frame-level error
         }
     }
 }
@@ -240,26 +251,31 @@ files['Services/navigation_service.js'] = `async function handleNextPage(page, c
                     'materi berikutnya', 'unit berikutnya', 'lanjutkan', 'selesai', 'finish',
                     'checkpoint', 'tugas berikutnya', 'kuis berikutnya'
                 ];
-                const elements = Array.from(document.querySelectorAll('a, button, [role="button"], span, div.next-btn, .forward-btn'));
+                const elements = Array.from(document.querySelectorAll('a, button, [role="button"], span, div.next-btn, .forward-btn, .next-button, .btn-next'));
 
                 const nextBtn = elements.find(el => {
-                    const text = (el.innerText || '').toLowerCase().trim();
-                    const ariaLabel = (el.getAttribute('aria-label') || '').toLowerCase();
-                    const title = (el.getAttribute('title') || '').toLowerCase();
-                    const rel = (el.getAttribute('rel') || '').toLowerCase();
-                    const cls = el.className.toString().toLowerCase();
+                    try {
+                        const text = (el.innerText || '').toLowerCase().trim();
+                        const ariaLabel = (el.getAttribute('aria-label') || '').toLowerCase();
+                        const title = (el.getAttribute('title') || '').toLowerCase();
+                        const rel = (el.getAttribute('rel') || '').toLowerCase();
+                        const cls = typeof el.className === 'string' ? el.className.toLowerCase() : '';
 
-                    const matchesText = terms.some(t =>
-                        text === t ||
-                        (text.length < 30 && text.includes(t)) ||
-                        ariaLabel.includes(t) ||
-                        title.includes(t)
-                    );
-                    const matchesRel = rel === 'next' || cls.includes('next-button') || cls.includes('btn-next');
-                    const isVisible = el.offsetWidth > 0 && el.offsetHeight > 0;
-                    const isExcluded = excludeSelectors && el.closest(excludeSelectors);
+                        const matchesText = terms.some(t =>
+                            text === t ||
+                            (text.length < 30 && text.includes(t)) ||
+                            ariaLabel.includes(t) ||
+                            title.includes(t)
+                        );
 
-                    return (matchesText || matchesRel) && isVisible && !isExcluded;
+                        const matchesRel = rel === 'next' || cls.includes('next-button') || cls.includes('btn-next') || cls.includes('next-btn');
+                        const isVisible = el.offsetWidth > 0 && el.offsetHeight > 0;
+                        const isExcluded = excludeSelectors && el.closest(excludeSelectors);
+
+                        return (matchesText || matchesRel) && isVisible && !isExcluded;
+                    } catch (e) {
+                        return false;
+                    }
                 });
 
                 if (nextBtn) {
@@ -276,7 +292,11 @@ files['Services/navigation_service.js'] = `async function handleNextPage(page, c
     if (found) {
         console.log("[+] Berpindah ke halaman berikutnya...");
         try {
-            await page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 15000 }).catch(() => {});
+            // Wait for potential navigation or content change
+            await Promise.race([
+                page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 8000 }),
+                new Promise(r => setTimeout(r, 5000))
+            ]).catch(() => {});
         } catch (e) {}
         return true;
     }
@@ -422,20 +442,30 @@ async function main() {
     while (!shouldExit) {
         if (!isPaused) {
             try {
+                if (page.isClosed()) {
+                    console.log(chalk.red("\\n[!] Browser atau halaman ditutup."));
+                    break;
+                }
+
                 const isFinal = await page.evaluate(() => {
-                    const finalTerms = ['final exam', 'ujian akhir', 'course completed', 'selesai', 'congratulations', 'certificate'];
+                    const finalTerms = ['networking basics course final exam', 'final exam', 'ujian akhir kursus', 'course completed', 'congratulations', 'certificate of completion'];
                     const bodyText = document.body.innerText.toLowerCase();
                     const titleText = document.title.toLowerCase();
                     return finalTerms.some(term => bodyText.includes(term) || titleText.includes(term));
                 });
 
                 if (isFinal) {
-                    console.log(chalk.green.bold("\\n[SUCCESS] Target tercapai (Final Exam/Selesai). Tools berhenti otomatis."));
+                    console.log(chalk.green.bold("\\n[SUCCESS] Target tercapai (Final Exam Selesai). Tools berhenti otomatis."));
                     break;
                 }
 
-                await videoService.handleVideos(page, config);
-                await tabService.handleInternalTabs(page, config);
+                // Handle interactions
+                try {
+                    await videoService.handleVideos(page, config);
+                    await tabService.handleInternalTabs(page, config);
+                } catch (interactErr) {
+                    // Non-critical interaction error
+                }
 
                 const reachedBottom = await scrollService.scrollStep(page, config);
 

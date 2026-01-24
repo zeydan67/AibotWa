@@ -117,20 +117,30 @@ async function main() {
     while (!shouldExit) {
         if (!isPaused) {
             try {
+                if (page.isClosed()) {
+                    console.log(chalk.red("\n[!] Browser atau halaman ditutup."));
+                    break;
+                }
+
                 const isFinal = await page.evaluate(() => {
-                    const finalTerms = ['final exam', 'ujian akhir', 'course completed', 'selesai', 'congratulations', 'certificate'];
+                    const finalTerms = ['networking basics course final exam', 'final exam', 'ujian akhir kursus', 'course completed', 'congratulations', 'certificate of completion'];
                     const bodyText = document.body.innerText.toLowerCase();
                     const titleText = document.title.toLowerCase();
                     return finalTerms.some(term => bodyText.includes(term) || titleText.includes(term));
                 });
 
                 if (isFinal) {
-                    console.log(chalk.green.bold("\n[SUCCESS] Target tercapai (Final Exam/Selesai). Tools berhenti otomatis."));
+                    console.log(chalk.green.bold("\n[SUCCESS] Target tercapai (Final Exam Selesai). Tools berhenti otomatis."));
                     break;
                 }
 
-                await videoService.handleVideos(page, config);
-                await tabService.handleInternalTabs(page, config);
+                // Handle interactions
+                try {
+                    await videoService.handleVideos(page, config);
+                    await tabService.handleInternalTabs(page, config);
+                } catch (interactErr) {
+                    // Non-critical interaction error
+                }
 
                 const reachedBottom = await scrollService.scrollStep(page, config);
 
