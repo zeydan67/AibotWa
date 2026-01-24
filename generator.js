@@ -82,10 +82,54 @@ module.exports = BrowserService;`;
 
 files['Services/scroll_service.js'] = `async function scrollStep(page, config) {
     if (!config.AUTO_SCROLL_ENABLED) return false;
-    const isBottom = await page.evaluate((distance) => {
-        window.scrollBy(0, distance);
-        return (window.innerHeight + window.pageYOffset) >= (document.documentElement.scrollHeight - 2);
+
+    let isBottom = true;
+
+    // First try to scroll the main page
+    const mainBottom = await page.evaluate((distance) => {
+        const canScroll = document.documentElement.scrollHeight > window.innerHeight;
+        if (canScroll) {
+            window.scrollBy(0, distance);
+            return (window.innerHeight + window.pageYOffset) >= (document.documentElement.scrollHeight - 2);
+        }
+        return true;
     }, config.SCROLL_SPEED || 100);
+
+    isBottom = mainBottom;
+
+    // Then check all frames for scrollable content
+    for (const frame of page.frames()) {
+        try {
+            const frameBottom = await frame.evaluate((distance) => {
+                const scrollers = [
+                    document.documentElement,
+                    document.body,
+                    ...Array.from(document.querySelectorAll('div'))
+                ].filter(el => el && el.scrollHeight > el.clientHeight);
+
+                if (scrollers.length > 0) {
+                    let reachedEnd = true;
+                    scrollers.forEach(el => {
+                        if (el === document.documentElement || el === document.body) {
+                            window.scrollBy(0, distance);
+                            if ((window.innerHeight + window.pageYOffset) < (document.documentElement.scrollHeight - 2)) {
+                                reachedEnd = false;
+                            }
+                        } else {
+                            el.scrollTop += distance;
+                            if (el.scrollTop + el.clientHeight < el.scrollHeight - 2) {
+                                reachedEnd = false;
+                            }
+                        }
+                    });
+                    return reachedEnd;
+                }
+                return true;
+            }, config.SCROLL_SPEED || 100);
+
+            if (!frameBottom) isBottom = false;
+        } catch (e) {}
+    }
 
     await new Promise(r => setTimeout(r, (config.SCROLL_DELAY || 1) * 1000));
     return isBottom;
@@ -124,16 +168,28 @@ async function handleVideos(page, config) {
                     }, vid.index, config.FORCE_FULLSCREEN_VIDEO);
 
                     if (config.VIDEO_WAIT_FINISH) {
-                        await utils.sleep(10000);
+                        console.log("[i] Menunggu video selesai...");
+                        await frame.evaluate(async (index) => {
+                            const elements = document.querySelectorAll('video, iframe[src*="youtube"], iframe[src*="vimeo"], iframe[src*="dailymotion"], [class*="player"]');
+                            const el = elements[index];
+                            if (el.tagName === 'VIDEO') {
+                                return new Promise(resolve => {
+                                    if (el.ended) resolve();
+                                    el.onended = resolve;
+                                    setTimeout(resolve, 1800000);
+                                });
+                            } else {
+                                return new Promise(resolve => setTimeout(resolve, 30000));
+                            }
+                        }, vid.index);
+
                         await frame.evaluate(() => {
                             if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
                         }).catch(() => {});
                     }
                 }
             }
-        } catch (e) {
-            // Detached frame
-        }
+        } catch (e) {}
     }
 }
 module.exports = { handleVideos };`;
@@ -171,16 +227,30 @@ files['Services/navigation_service.js'] = `async function handleNextPage(page, c
     for (const frame of page.frames()) {
         try {
             found = await frame.evaluate((excludeSelectors) => {
-                const terms = ['next', 'selanjutnya', 'lanjut', 'berikutnya', 'halaman berikut', '>', '»'];
-                const elements = Array.from(document.querySelectorAll('a, button, [role="button"], span'));
+                const terms = [
+                    'next', 'selanjutnya', 'lanjut', 'berikutnya', 'halaman berikut', '>', '»',
+                    'materi berikutnya', 'unit berikutnya', 'lanjutkan', 'selesai', 'finish',
+                    'checkpoint', 'tugas berikutnya', 'kuis berikutnya'
+                ];
+                const elements = Array.from(document.querySelectorAll('a, button, [role="button"], span, div.next-btn, .forward-btn'));
 
                 const nextBtn = elements.find(el => {
                     const text = (el.innerText || '').toLowerCase().trim();
+                    const ariaLabel = (el.getAttribute('aria-label') || '').toLowerCase();
+                    const title = (el.getAttribute('title') || '').toLowerCase();
                     const rel = (el.getAttribute('rel') || '').toLowerCase();
-                    const matchesText = terms.some(t => text === t || (text.length < 20 && text.includes(t)));
-                    const matchesRel = rel === 'next';
+                    const cls = el.className.toString().toLowerCase();
+
+                    const matchesText = terms.some(t =>
+                        text === t ||
+                        (text.length < 30 && text.includes(t)) ||
+                        ariaLabel.includes(t) ||
+                        title.includes(t)
+                    );
+                    const matchesRel = rel === 'next' || cls.includes('next-button') || cls.includes('btn-next');
                     const isVisible = el.offsetWidth > 0 && el.offsetHeight > 0;
                     const isExcluded = excludeSelectors && el.closest(excludeSelectors);
+
                     return (matchesText || matchesRel) && isVisible && !isExcluded;
                 });
 
@@ -192,9 +262,7 @@ files['Services/navigation_service.js'] = `async function handleNextPage(page, c
             }, config.EXCLUDE_SELECTORS);
 
             if (found) break;
-        } catch (e) {
-            // Detached frame
-        }
+        } catch (e) {}
     }
 
     if (found) {
@@ -328,15 +396,33 @@ async function main() {
     while (!shouldExit) {
         if (!isPaused) {
             try {
+                const isFinal = await page.evaluate(() => {
+                    const finalTerms = ['final exam', 'ujian akhir', 'course completed', 'selesai', 'congratulations', 'certificate'];
+                    const bodyText = document.body.innerText.toLowerCase();
+                    const titleText = document.title.toLowerCase();
+                    return finalTerms.some(term => bodyText.includes(term) || titleText.includes(term));
+                });
+
+                if (isFinal) {
+                    console.log(chalk.green.bold("\\n[SUCCESS] Target tercapai (Final Exam/Selesai). Tools berhenti otomatis."));
+                    break;
+                }
+
                 await videoService.handleVideos(page, config);
                 await tabService.handleInternalTabs(page, config);
 
                 const reachedBottom = await scrollService.scrollStep(page, config);
 
                 if (reachedBottom) {
-                    const moved = await navService.handleNextPage(page, config);
+                    let moved = await navService.handleNextPage(page, config);
+
                     if (!moved) {
-                        console.log(chalk.blue("\\n[i] Halaman terakhir tercapai. Selesai."));
+                        await utils.sleep(2000);
+                        moved = await navService.handleNextPage(page, config);
+                    }
+
+                    if (!moved) {
+                        console.log(chalk.blue("\\n[i] Halaman terakhir tercapai atau tombol next tidak ditemukan."));
                         break;
                     }
                     await utils.sleep(3000);

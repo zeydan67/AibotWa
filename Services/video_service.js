@@ -30,16 +30,28 @@ async function handleVideos(page, config) {
                     }, vid.index, config.FORCE_FULLSCREEN_VIDEO);
 
                     if (config.VIDEO_WAIT_FINISH) {
-                        await utils.sleep(10000);
+                        console.log("[i] Menunggu video selesai...");
+                        await frame.evaluate(async (index) => {
+                            const elements = document.querySelectorAll('video, iframe[src*="youtube"], iframe[src*="vimeo"], iframe[src*="dailymotion"], [class*="player"]');
+                            const el = elements[index];
+                            if (el.tagName === 'VIDEO') {
+                                return new Promise(resolve => {
+                                    if (el.ended) resolve();
+                                    el.onended = resolve;
+                                    setTimeout(resolve, 1800000);
+                                });
+                            } else {
+                                return new Promise(resolve => setTimeout(resolve, 30000));
+                            }
+                        }, vid.index);
+
                         await frame.evaluate(() => {
                             if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
                         }).catch(() => {});
                     }
                 }
             }
-        } catch (e) {
-            // Detached frame
-        }
+        } catch (e) {}
     }
 }
 module.exports = { handleVideos };

@@ -99,15 +99,33 @@ async function main() {
     while (!shouldExit) {
         if (!isPaused) {
             try {
+                const isFinal = await page.evaluate(() => {
+                    const finalTerms = ['final exam', 'ujian akhir', 'course completed', 'selesai', 'congratulations', 'certificate'];
+                    const bodyText = document.body.innerText.toLowerCase();
+                    const titleText = document.title.toLowerCase();
+                    return finalTerms.some(term => bodyText.includes(term) || titleText.includes(term));
+                });
+
+                if (isFinal) {
+                    console.log(chalk.green.bold("\n[SUCCESS] Target tercapai (Final Exam/Selesai). Tools berhenti otomatis."));
+                    break;
+                }
+
                 await videoService.handleVideos(page, config);
                 await tabService.handleInternalTabs(page, config);
 
                 const reachedBottom = await scrollService.scrollStep(page, config);
 
                 if (reachedBottom) {
-                    const moved = await navService.handleNextPage(page, config);
+                    let moved = await navService.handleNextPage(page, config);
+
                     if (!moved) {
-                        console.log(chalk.blue("\n[i] Halaman terakhir tercapai. Selesai."));
+                        await utils.sleep(2000);
+                        moved = await navService.handleNextPage(page, config);
+                    }
+
+                    if (!moved) {
+                        console.log(chalk.blue("\n[i] Halaman terakhir tercapai atau tombol next tidak ditemukan."));
                         break;
                     }
                     await utils.sleep(3000);
