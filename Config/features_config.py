@@ -13,7 +13,7 @@ FORCE_FULLSCREEN_VIDEO = True
 
 # Tab Settings
 AUTO_OPEN_INTERNAL_TABS = True
-EXCLUDE_SELECTORS = 'header, nav, [class*="nav"], [class*="header"], [id*="nav"], [id*="header"]'
+EXCLUDE_SELECTORS = '.v-toolbar, .v-navigation-drawer, .header, .navbar, [role="banner"], [role="navigation"], .course-header'
 
 # Navigation Settings
 AUTO_CONTINUE_NEXT_PAGE = True

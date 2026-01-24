@@ -19,7 +19,7 @@ FORCE_FULLSCREEN_VIDEO = True
 
 # Tab Settings
 AUTO_OPEN_INTERNAL_TABS = True
-EXCLUDE_SELECTORS = 'header, nav, [class*="nav"], [class*="header"], [id*="nav"], [id*="header"]'
+EXCLUDE_SELECTORS = '.v-toolbar, .v-navigation-drawer, .header, .navbar, [role="banner"], [role="navigation"], .course-header'
 
 # Navigation Settings
 AUTO_CONTINUE_NEXT_PAGE = True
@@ -85,7 +85,6 @@ files['Services/scroll_service.js'] = `async function scrollStep(page, config) {
 
     let isBottom = true;
 
-    // First try to scroll the main page
     const mainBottom = await page.evaluate((distance) => {
         const canScroll = document.documentElement.scrollHeight > window.innerHeight;
         if (canScroll) {
@@ -97,9 +96,15 @@ files['Services/scroll_service.js'] = `async function scrollStep(page, config) {
 
     isBottom = mainBottom;
 
-    // Then check all frames for scrollable content
-    for (const frame of page.frames()) {
+    const frames = page.frames();
+    for (const frame of frames) {
         try {
+            const isSignificant = await frame.evaluate(() => {
+                return (window.innerWidth * window.innerHeight) > (window.screen.width * window.screen.height * 0.1);
+            }).catch(() => false);
+
+            if (!isSignificant && frame !== page.mainFrame()) continue;
+
             const frameBottom = await frame.evaluate((distance) => {
                 const scrollers = [
                     document.documentElement,
@@ -168,20 +173,23 @@ async function handleVideos(page, config) {
                     }, vid.index, config.FORCE_FULLSCREEN_VIDEO);
 
                     if (config.VIDEO_WAIT_FINISH) {
-                        console.log("[i] Menunggu video selesai...");
-                        await frame.evaluate(async (index) => {
+                        console.log("[i] Memeriksa status video...");
+                        const isFinished = await frame.evaluate(async (index) => {
                             const elements = document.querySelectorAll('video, iframe[src*="youtube"], iframe[src*="vimeo"], iframe[src*="dailymotion"], [class*="player"]');
                             const el = elements[index];
                             if (el.tagName === 'VIDEO') {
-                                return new Promise(resolve => {
-                                    if (el.ended) resolve();
-                                    el.onended = resolve;
-                                    setTimeout(resolve, 1800000);
-                                });
-                            } else {
-                                return new Promise(resolve => setTimeout(resolve, 30000));
+                                if (el.ended) return true;
+                                if (el.paused && el.currentTime > 0) return true;
+                                return false;
                             }
+                            return true;
                         }, vid.index);
+
+                        if (!isFinished) {
+                            console.log("[i] Video sedang diputar. Melanjutkan pemeriksaan lain...");
+                            await utils.sleep(2000);
+                            return;
+                        }
 
                         await frame.evaluate(() => {
                             if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -379,10 +387,27 @@ async function main() {
     readline.emitKeypressEvents(process.stdin);
     if (process.stdin.isTTY) process.stdin.setRawMode(true);
 
+    const showStatus = () => {
+        console.log(chalk.cyan(\`\\n[STATUS] PAUSE: \${isPaused ? 'YES' : 'NO'} | SCROLL: \${config.AUTO_SCROLL_ENABLED ? 'ON' : 'OFF'} | TABS: \${config.AUTO_OPEN_INTERNAL_TABS ? 'ON' : 'OFF'} | VIDEO: \${config.AUTO_PLAY_VIDEO ? 'ON' : 'OFF'}\`));
+    };
+
     process.stdin.on('keypress', (str, key) => {
         if (key.name === 'p') {
             isPaused = !isPaused;
-            console.log(isPaused ? chalk.yellow("\\n[PAUSED] Tekan 'P' lagi untuk lanjut...") : chalk.green("\\n[RESUMED] Melanjutkan scroll..."));
+            console.log(isPaused ? chalk.yellow("\\n[PAUSED] Tools dihentikan sementara.") : chalk.green("\\n[RESUMED] Melanjutkan pekerjaan..."));
+            showStatus();
+        } else if (key.name === 's') {
+            config.AUTO_SCROLL_ENABLED = !config.AUTO_SCROLL_ENABLED;
+            console.log(chalk.magenta(\`\\n[TOGGLE] Auto Scroll: \${config.AUTO_SCROLL_ENABLED ? 'ENABLED' : 'DISABLED'}\`));
+            showStatus();
+        } else if (key.name === 'v') {
+            config.AUTO_PLAY_VIDEO = !config.AUTO_PLAY_VIDEO;
+            console.log(chalk.magenta(\`\\n[TOGGLE] Auto Video: \${config.AUTO_PLAY_VIDEO ? 'ENABLED' : 'DISABLED'}\`));
+            showStatus();
+        } else if (key.name === 't') {
+            config.AUTO_OPEN_INTERNAL_TABS = !config.AUTO_OPEN_INTERNAL_TABS;
+            console.log(chalk.magenta(\`\\n[TOGGLE] Auto Tabs: \${config.AUTO_OPEN_INTERNAL_TABS ? 'ENABLED' : 'DISABLED'}\`));
+            showStatus();
         } else if (key.name === 'q' || (key.ctrl && key.name === 'c')) {
             shouldExit = true;
             console.log(chalk.red("\\n[EXIT] Mengakhiri sesi tools..."));
@@ -391,7 +416,8 @@ async function main() {
     });
 
     console.log(chalk.green.bold("\\n[RUNNING] Autroll sedang berjalan!"));
-    console.log(chalk.cyan("Petunjuk: Tekan 'P' untuk Pause/Resume, Tekan 'Q' untuk Berhenti.\\n"));
+    console.log(chalk.cyan("KONTROL: P (Pause) | S (Scroll) | V (Video) | T (Tabs) | Q (Quit)\\n"));
+    showStatus();
 
     while (!shouldExit) {
         if (!isPaused) {
@@ -456,12 +482,15 @@ files['ErrorFix.md'] = `# Panduan Perbaikan Error (Full Fix)
 
 files['StepInstall.md'] = `# Panduan Instalasi & Penggunaan (Step by Step)
 
-1. **Install Node.js** (v16+) dan **Python**.
+1. **Install Node.js** (v16+).
 2. Jalankan: \`npm install\`
 3. Klik kanan 'Run.bat' -> Run as Administrator.
-4. **KONTROL**:
-   - Tekan **P** untuk Pause.
-   - Tekan **Q** untuk End.
+4. **KONTROL KEYBOARD**:
+   - **P**: Pause / Resume All
+   - **S**: Toggle Auto Scroll
+   - **V**: Toggle Auto Video
+   - **T**: Toggle Auto Tabs
+   - **Q**: Exit / Berhenti
 `;
 
 files['Run.bat'] = `@echo off\ntitle Autroll Pro Launcher\nnode main.js\npause`;

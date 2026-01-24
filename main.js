@@ -82,10 +82,27 @@ async function main() {
     readline.emitKeypressEvents(process.stdin);
     if (process.stdin.isTTY) process.stdin.setRawMode(true);
 
+    const showStatus = () => {
+        console.log(chalk.cyan(`\n[STATUS] PAUSE: ${isPaused ? 'YES' : 'NO'} | SCROLL: ${config.AUTO_SCROLL_ENABLED ? 'ON' : 'OFF'} | TABS: ${config.AUTO_OPEN_INTERNAL_TABS ? 'ON' : 'OFF'} | VIDEO: ${config.AUTO_PLAY_VIDEO ? 'ON' : 'OFF'}`));
+    };
+
     process.stdin.on('keypress', (str, key) => {
         if (key.name === 'p') {
             isPaused = !isPaused;
-            console.log(isPaused ? chalk.yellow("\n[PAUSED] Tekan 'P' lagi untuk lanjut...") : chalk.green("\n[RESUMED] Melanjutkan scroll..."));
+            console.log(isPaused ? chalk.yellow("\n[PAUSED] Tools dihentikan sementara.") : chalk.green("\n[RESUMED] Melanjutkan pekerjaan..."));
+            showStatus();
+        } else if (key.name === 's') {
+            config.AUTO_SCROLL_ENABLED = !config.AUTO_SCROLL_ENABLED;
+            console.log(chalk.magenta(`\n[TOGGLE] Auto Scroll: ${config.AUTO_SCROLL_ENABLED ? 'ENABLED' : 'DISABLED'}`));
+            showStatus();
+        } else if (key.name === 'v') {
+            config.AUTO_PLAY_VIDEO = !config.AUTO_PLAY_VIDEO;
+            console.log(chalk.magenta(`\n[TOGGLE] Auto Video: ${config.AUTO_PLAY_VIDEO ? 'ENABLED' : 'DISABLED'}`));
+            showStatus();
+        } else if (key.name === 't') {
+            config.AUTO_OPEN_INTERNAL_TABS = !config.AUTO_OPEN_INTERNAL_TABS;
+            console.log(chalk.magenta(`\n[TOGGLE] Auto Tabs: ${config.AUTO_OPEN_INTERNAL_TABS ? 'ENABLED' : 'DISABLED'}`));
+            showStatus();
         } else if (key.name === 'q' || (key.ctrl && key.name === 'c')) {
             shouldExit = true;
             console.log(chalk.red("\n[EXIT] Mengakhiri sesi tools..."));
@@ -94,7 +111,8 @@ async function main() {
     });
 
     console.log(chalk.green.bold("\n[RUNNING] Autroll sedang berjalan!"));
-    console.log(chalk.cyan("Petunjuk: Tekan 'P' untuk Pause/Resume, Tekan 'Q' untuk Berhenti.\n"));
+    console.log(chalk.cyan("KONTROL: P (Pause) | S (Scroll) | V (Video) | T (Tabs) | Q (Quit)\n"));
+    showStatus();
 
     while (!shouldExit) {
         if (!isPaused) {

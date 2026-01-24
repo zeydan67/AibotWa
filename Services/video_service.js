@@ -30,20 +30,23 @@ async function handleVideos(page, config) {
                     }, vid.index, config.FORCE_FULLSCREEN_VIDEO);
 
                     if (config.VIDEO_WAIT_FINISH) {
-                        console.log("[i] Menunggu video selesai...");
-                        await frame.evaluate(async (index) => {
+                        console.log("[i] Memeriksa status video...");
+                        const isFinished = await frame.evaluate(async (index) => {
                             const elements = document.querySelectorAll('video, iframe[src*="youtube"], iframe[src*="vimeo"], iframe[src*="dailymotion"], [class*="player"]');
                             const el = elements[index];
                             if (el.tagName === 'VIDEO') {
-                                return new Promise(resolve => {
-                                    if (el.ended) resolve();
-                                    el.onended = resolve;
-                                    setTimeout(resolve, 1800000);
-                                });
-                            } else {
-                                return new Promise(resolve => setTimeout(resolve, 30000));
+                                if (el.ended) return true;
+                                if (el.paused && el.currentTime > 0) return true;
+                                return false;
                             }
+                            return true;
                         }, vid.index);
+
+                        if (!isFinished) {
+                            console.log("[i] Video sedang diputar. Melanjutkan pemeriksaan lain...");
+                            await utils.sleep(2000);
+                            return;
+                        }
 
                         await frame.evaluate(() => {
                             if (document.fullscreenElement) document.exitFullscreen().catch(() => {});

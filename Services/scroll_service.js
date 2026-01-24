@@ -3,7 +3,6 @@ async function scrollStep(page, config) {
 
     let isBottom = true;
 
-    // First try to scroll the main page
     const mainBottom = await page.evaluate((distance) => {
         const canScroll = document.documentElement.scrollHeight > window.innerHeight;
         if (canScroll) {
@@ -15,9 +14,15 @@ async function scrollStep(page, config) {
 
     isBottom = mainBottom;
 
-    // Then check all frames for scrollable content
-    for (const frame of page.frames()) {
+    const frames = page.frames();
+    for (const frame of frames) {
         try {
+            const isSignificant = await frame.evaluate(() => {
+                return (window.innerWidth * window.innerHeight) > (window.screen.width * window.screen.height * 0.1);
+            }).catch(() => false);
+
+            if (!isSignificant && frame !== page.mainFrame()) continue;
+
             const frameBottom = await frame.evaluate((distance) => {
                 const scrollers = [
                     document.documentElement,
