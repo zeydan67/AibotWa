@@ -47,15 +47,19 @@ const utils = require('./utils');
 
 class BrowserService {
     static async launchWithRemoteDebugging(browserPath, url) {
-        const browserName = path.basename(browserPath);
-        console.log("Peringatan: Pastikan " + browserName + " sudah ditutup sebelum memulai.");
+        if (browserPath !== 'ATTACH') {
+            const browserName = path.basename(browserPath);
+            console.log("Peringatan: Pastikan " + browserName + " sudah ditutup sebelum memulai.");
 
-        const userDataDir = path.join(os.tmpdir(), 'autroll_profile');
-        const command = '"' + browserPath + '" --remote-debugging-port=9222 --user-data-dir="' + userDataDir + '" "' + url + '"';
+            const userDataDir = path.join(os.tmpdir(), 'autroll_profile');
+            const command = '"' + browserPath + '" --remote-debugging-port=9222 --user-data-dir="' + userDataDir + '" "' + url + '"';
 
-        exec(command, (err) => {
-            if (err) console.log("Info: Browser process ended.");
-        });
+            exec(command, (err) => {
+                if (err) console.log("Info: Browser process ended.");
+            });
+        } else {
+            console.log("Mencoba menyambung ke browser yang sudah terbuka di port 9222...");
+        }
 
         console.log("Menghubungkan ke browser...");
         for (let i = 0; i < 15; i++) {
@@ -92,39 +96,43 @@ files['Services/video_service.js'] = `const utils = require('./utils');
 async function handleVideos(page, config) {
     if (!config.AUTO_PLAY_VIDEO) return;
 
-    const videoData = await page.evaluate((excludeSelectors) => {
-        const vids = Array.from(document.querySelectorAll('video, iframe[src*="youtube"], iframe[src*="vimeo"], iframe[src*="dailymotion"], [class*="player"]'));
-        return vids.map((v, i) => {
-            const rect = v.getBoundingClientRect();
-            const isVisible = rect.top >= 0 && rect.bottom <= (window.innerHeight || document.documentElement.clientHeight);
-            const isExcluded = excludeSelectors && v.closest(excludeSelectors);
-            return { index: i, isVisible: isVisible && !isExcluded, tagName: v.tagName };
-        });
-    }, config.EXCLUDE_SELECTORS);
+    for (const frame of page.frames()) {
+        try {
+            const videoData = await frame.evaluate((excludeSelectors) => {
+                const vids = Array.from(document.querySelectorAll('video, iframe[src*="youtube"], iframe[src*="vimeo"], iframe[src*="dailymotion"], [class*="player"]'));
+                return vids.map((v, i) => {
+                    const rect = v.getBoundingClientRect();
+                    const isVisible = rect.top >= 0 && rect.bottom <= (window.innerHeight || document.documentElement.clientHeight);
+                    const isExcluded = excludeSelectors && v.closest(excludeSelectors);
+                    return { index: i, isVisible: isVisible && !isExcluded, tagName: v.tagName };
+                });
+            }, config.EXCLUDE_SELECTORS);
 
-    for (const vid of videoData) {
-        if (vid.isVisible) {
-            console.log("[!] Video terdeteksi. Memproses...");
-            try {
-                await page.evaluate(async (index, forceFS) => {
-                    const elements = document.querySelectorAll('video, iframe[src*="youtube"], iframe[src*="vimeo"], iframe[src*="dailymotion"], [class*="player"]');
-                    const el = elements[index];
-                    if (el.tagName === 'VIDEO') {
-                        await el.play().catch(() => {});
-                        if (forceFS && el.requestFullscreen) el.requestFullscreen().catch(() => {});
-                    } else {
-                        el.scrollIntoView();
-                        el.focus();
+            for (const vid of videoData) {
+                if (vid.isVisible) {
+                    console.log("[!] Video terdeteksi. Memproses...");
+                    await frame.evaluate(async (index, forceFS) => {
+                        const elements = document.querySelectorAll('video, iframe[src*="youtube"], iframe[src*="vimeo"], iframe[src*="dailymotion"], [class*="player"]');
+                        const el = elements[index];
+                        if (el.tagName === 'VIDEO') {
+                            await el.play().catch(() => {});
+                            if (forceFS && el.requestFullscreen) el.requestFullscreen().catch(() => {});
+                        } else {
+                            el.scrollIntoView();
+                            el.focus();
+                        }
+                    }, vid.index, config.FORCE_FULLSCREEN_VIDEO);
+
+                    if (config.VIDEO_WAIT_FINISH) {
+                        await utils.sleep(10000);
+                        await frame.evaluate(() => {
+                            if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+                        }).catch(() => {});
                     }
-                }, vid.index, config.FORCE_FULLSCREEN_VIDEO);
-
-                if (config.VIDEO_WAIT_FINISH) {
-                    await utils.sleep(10000);
-                    await page.evaluate(() => {
-                        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-                    });
                 }
-            } catch (e) {}
+            }
+        } catch (e) {
+            // Detached frame
         }
     }
 }
@@ -133,46 +141,61 @@ module.exports = { handleVideos };`;
 files['Services/tab_service.js'] = `async function handleInternalTabs(page, config) {
     if (!config.AUTO_OPEN_INTERNAL_TABS) return;
 
-    await page.evaluate((excludeSelectors) => {
-        const selectors = '[role="tab"], .accordion-header, .tab-link, summary, [class*="tab-"], [id*="tab-"]';
-        const tabs = Array.from(document.querySelectorAll(selectors));
-        tabs.forEach(tab => {
-            const rect = tab.getBoundingClientRect();
-            const isVisible = rect.top >= 0 && rect.bottom <= window.innerHeight;
-            const isExcluded = excludeSelectors && tab.closest(excludeSelectors);
+    for (const frame of page.frames()) {
+        try {
+            await frame.evaluate((excludeSelectors) => {
+                const selectors = '[role="tab"], .accordion-header, .tab-link, summary, [class*="tab-"], [id*="tab-"]';
+                const tabs = Array.from(document.querySelectorAll(selectors));
+                tabs.forEach(tab => {
+                    const rect = tab.getBoundingClientRect();
+                    const isVisible = rect.top >= 0 && rect.bottom <= window.innerHeight;
+                    const isExcluded = excludeSelectors && tab.closest(excludeSelectors);
 
-            if (isVisible && !tab.hasAttribute('data-autroll-opened') && !isExcluded) {
-                tab.click();
-                tab.setAttribute('data-autroll-opened', 'true');
-            }
-        });
-    }, config.EXCLUDE_SELECTORS);
+                    if (isVisible && !tab.hasAttribute('data-autroll-opened') && !isExcluded) {
+                        tab.click();
+                        tab.setAttribute('data-autroll-opened', 'true');
+                    }
+                });
+            }, config.EXCLUDE_SELECTORS);
+        } catch (e) {
+            // Detached frame
+        }
+    }
 }
 module.exports = { handleInternalTabs };`;
 
 files['Services/navigation_service.js'] = `async function handleNextPage(page, config) {
     if (!config.AUTO_CONTINUE_NEXT_PAGE) return false;
 
-    const found = await page.evaluate((excludeSelectors) => {
-        const terms = ['next', 'selanjutnya', 'lanjut', 'berikutnya', 'halaman berikut', '>', '»'];
-        const elements = Array.from(document.querySelectorAll('a, button, [role="button"], span'));
+    let found = false;
+    for (const frame of page.frames()) {
+        try {
+            found = await frame.evaluate((excludeSelectors) => {
+                const terms = ['next', 'selanjutnya', 'lanjut', 'berikutnya', 'halaman berikut', '>', '»'];
+                const elements = Array.from(document.querySelectorAll('a, button, [role="button"], span'));
 
-        const nextBtn = elements.find(el => {
-            const text = (el.innerText || '').toLowerCase().trim();
-            const rel = (el.getAttribute('rel') || '').toLowerCase();
-            const matchesText = terms.some(t => text === t || (text.length < 20 && text.includes(t)));
-            const matchesRel = rel === 'next';
-            const isVisible = el.offsetWidth > 0 && el.offsetHeight > 0;
-            const isExcluded = excludeSelectors && el.closest(excludeSelectors);
-            return (matchesText || matchesRel) && isVisible && !isExcluded;
-        });
+                const nextBtn = elements.find(el => {
+                    const text = (el.innerText || '').toLowerCase().trim();
+                    const rel = (el.getAttribute('rel') || '').toLowerCase();
+                    const matchesText = terms.some(t => text === t || (text.length < 20 && text.includes(t)));
+                    const matchesRel = rel === 'next';
+                    const isVisible = el.offsetWidth > 0 && el.offsetHeight > 0;
+                    const isExcluded = excludeSelectors && el.closest(excludeSelectors);
+                    return (matchesText || matchesRel) && isVisible && !isExcluded;
+                });
 
-        if (nextBtn) {
-            nextBtn.click();
-            return true;
+                if (nextBtn) {
+                    nextBtn.click();
+                    return true;
+                }
+                return false;
+            }, config.EXCLUDE_SELECTORS);
+
+            if (found) break;
+        } catch (e) {
+            // Detached frame
         }
-        return false;
-    }, config.EXCLUDE_SELECTORS);
+    }
 
     if (found) {
         console.log("[+] Berpindah ke halaman berikutnya...");
@@ -243,16 +266,28 @@ async function main() {
     const pyConfigPath = path.join(__dirname, 'Config', 'features_config.py');
     const config = utils.parsePyConfig(fs.readFileSync(pyConfigPath, 'utf8'));
 
-    const { bc } = await inquirer.prompt([{ type: 'list', name: 'bc', message: 'Pilih Browser:', choices: ['Chrome', 'Edge', 'Brave', 'Custom Path'] }]);
+    const { bc } = await inquirer.prompt([{
+        type: 'list',
+        name: 'bc',
+        message: 'Pilih Browser:',
+        choices: ['Chrome', 'Edge', 'Brave', 'Already Open (Port 9222)', 'Custom Path']
+    }]);
 
     let exe = '';
-    if (bc === 'Custom Path') {
+    const pf = process.env.PROGRAMFILES || 'C:\\\\Program Files';
+    const pf86 = process.env['PROGRAMFILES(X86)'] || 'C:\\\\Program Files (x86)';
+
+    if (bc === 'Already Open (Port 9222)') {
+        exe = 'ATTACH';
+    } else if (bc === 'Custom Path') {
         const { customPath } = await inquirer.prompt([{ type: 'input', name: 'customPath', message: 'Masukkan Path Browser Executable:' }]);
         exe = customPath;
-    } else {
-        if (bc === 'Chrome') exe = 'C:\\\\\\\\Program Files\\\\\\\\Google\\\\\\\\Chrome\\\\\\\\Application\\\\\\\\chrome.exe';
-        else if (bc === 'Edge') exe = 'C:\\\\\\\\Program Files (x86)\\\\\\\\Microsoft\\\\\\\\Edge\\\\\\\\Application\\\\\\\\msedge.exe';
-        else if (bc === 'Brave') exe = 'C:\\\\\\\\Program Files\\\\\\\\BraveSoftware\\\\\\\\Brave-Browser\\\\\\\\Application\\\\\\\\brave.exe';
+    } else if (bc === 'Chrome') {
+        exe = path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe');
+    } else if (bc === 'Edge') {
+        exe = path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe');
+    } else if (bc === 'Brave') {
+        exe = path.join(pf, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe');
     }
 
     const { url } = await inquirer.prompt([{ type: 'input', name: 'url', message: 'Masukkan URL Website:', default: 'https://www.google.com' }]);
@@ -345,7 +380,23 @@ files['StepInstall.md'] = `# Panduan Instalasi & Penggunaan (Step by Step)
 
 files['Run.bat'] = `@echo off\ntitle Autroll Pro Launcher\nnode main.js\npause`;
 
-files['Shortcut/CreateShortcut.vbs'] = 'Set oWS = WScript.CreateObject("WScript.Shell")\nsLinkFile = oWS.CurrentDirectory & "\\\\Autroll.lnk"\nSet oLink = oWS.CreateShortcut(sLinkFile)\noLink.TargetPath = oWS.CurrentDirectory & "\\\\..\\\\Run.bat"\noLink.WorkingDirectory = oWS.CurrentDirectory & "\\\\.."\noLink.Save';
+files['Shortcut/CreateShortcut.vbs'] = `Set oFSO = CreateObject("Scripting.FileSystemObject")
+sScriptDir = oFSO.GetParentFolderName(WScript.ScriptFullName)
+sBaseDir = oFSO.GetParentFolderName(sScriptDir)
+
+Set oWS = WScript.CreateObject("WScript.Shell")
+sLinkFile = sBaseDir & "\\\\Autroll.lnk"
+Set oLink = oWS.CreateShortcut(sLinkFile)
+oLink.TargetPath = sBaseDir & "\\\\Run.bat"
+oLink.WorkingDirectory = sBaseDir
+oLink.Save
+
+' Create on Desktop too
+sDesktopLink = oWS.SpecialFolders("Desktop") & "\\\\Autroll Pro.lnk"
+Set oLinkD = oWS.CreateShortcut(sDesktopLink)
+oLinkD.TargetPath = sBaseDir & "\\\\Run.bat"
+oLinkD.WorkingDirectory = sBaseDir
+oLinkD.Save`;
 
 files['package.json'] = `{
   "name": "autroll-pro",

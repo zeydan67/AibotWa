@@ -37,16 +37,28 @@ async function main() {
     const pyConfigPath = path.join(__dirname, 'Config', 'features_config.py');
     const config = utils.parsePyConfig(fs.readFileSync(pyConfigPath, 'utf8'));
 
-    const { bc } = await inquirer.prompt([{ type: 'list', name: 'bc', message: 'Pilih Browser:', choices: ['Chrome', 'Edge', 'Brave', 'Custom Path'] }]);
+    const { bc } = await inquirer.prompt([{
+        type: 'list',
+        name: 'bc',
+        message: 'Pilih Browser:',
+        choices: ['Chrome', 'Edge', 'Brave', 'Already Open (Port 9222)', 'Custom Path']
+    }]);
 
     let exe = '';
-    if (bc === 'Custom Path') {
+    const pf = process.env.PROGRAMFILES || 'C:\\Program Files';
+    const pf86 = process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)';
+
+    if (bc === 'Already Open (Port 9222)') {
+        exe = 'ATTACH';
+    } else if (bc === 'Custom Path') {
         const { customPath } = await inquirer.prompt([{ type: 'input', name: 'customPath', message: 'Masukkan Path Browser Executable:' }]);
         exe = customPath;
-    } else {
-        if (bc === 'Chrome') exe = 'C:\\\\Program Files\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe';
-        else if (bc === 'Edge') exe = 'C:\\\\Program Files (x86)\\\\Microsoft\\\\Edge\\\\Application\\\\msedge.exe';
-        else if (bc === 'Brave') exe = 'C:\\\\Program Files\\\\BraveSoftware\\\\Brave-Browser\\\\Application\\\\brave.exe';
+    } else if (bc === 'Chrome') {
+        exe = path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe');
+    } else if (bc === 'Edge') {
+        exe = path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe');
+    } else if (bc === 'Brave') {
+        exe = path.join(pf, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe');
     }
 
     const { url } = await inquirer.prompt([{ type: 'input', name: 'url', message: 'Masukkan URL Website:', default: 'https://www.google.com' }]);

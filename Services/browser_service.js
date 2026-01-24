@@ -6,15 +6,19 @@ const utils = require('./utils');
 
 class BrowserService {
     static async launchWithRemoteDebugging(browserPath, url) {
-        const browserName = path.basename(browserPath);
-        console.log("Peringatan: Pastikan " + browserName + " sudah ditutup sebelum memulai.");
+        if (browserPath !== 'ATTACH') {
+            const browserName = path.basename(browserPath);
+            console.log("Peringatan: Pastikan " + browserName + " sudah ditutup sebelum memulai.");
 
-        const userDataDir = path.join(os.tmpdir(), 'autroll_profile');
-        const command = '"' + browserPath + '" --remote-debugging-port=9222 --user-data-dir="' + userDataDir + '" "' + url + '"';
+            const userDataDir = path.join(os.tmpdir(), 'autroll_profile');
+            const command = '"' + browserPath + '" --remote-debugging-port=9222 --user-data-dir="' + userDataDir + '" "' + url + '"';
 
-        exec(command, (err) => {
-            if (err) console.log("Info: Browser process ended.");
-        });
+            exec(command, (err) => {
+                if (err) console.log("Info: Browser process ended.");
+            });
+        } else {
+            console.log("Mencoba menyambung ke browser yang sudah terbuka di port 9222...");
+        }
 
         console.log("Menghubungkan ke browser...");
         for (let i = 0; i < 15; i++) {
