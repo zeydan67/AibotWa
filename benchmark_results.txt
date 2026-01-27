@@ -1,0 +1,5 @@
+Benchmarking 10 frames with 50ms latency each...
+Sequential time: 507ms
+Parallel time: 51ms
+Improvement: 89.94%
+Reduction in latency: 456ms
