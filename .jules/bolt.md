@@ -1,0 +1,3 @@
+## 2026-01-28 - Parallelizing Frame Evaluations and DOM Traversal Optimization
+**Learning:** Sequential frame evaluations (`await frame.evaluate()`) create O(N) round-trip bottlenecks. Using `Promise.all()` reduces this to O(1). Additionally, `document.querySelectorAll('div')` followed by `.filter()` is expensive on complex DOMs; `document.getElementsByTagName('div')` with a manual loop is significantly more efficient. Command injection via raw string concatenation in `child_process.exec` is a critical risk when handling user-provided URLs.
+**Action:** Use `Promise.all()` for multi-frame operations, prefer `getElementsByTagName` for performance-critical DOM searches, and always use `spawn` with argument arrays for security.
