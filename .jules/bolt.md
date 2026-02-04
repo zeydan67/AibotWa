@@ -1,0 +1,3 @@
+## 2026-02-04 - Fix Universal Tab Detection and Netacad Navigation
+**Learning:** Broad interactive selectors (like `a[class*="tab-"]`) can trigger global navigation if not properly filtered. Relying on `document.querySelector('main')` is insufficient if the LMS uses iframes or custom content wrappers. Correct parsing of CSS selectors in config files is crucial to avoid breaking complex attribute selectors.
+**Action:** Use a combination of keyword-based context checks (`isNavigational`), specific content area detectors (`mainContentSelectors`), and visual/behavioral heuristics (`isStickyOrFixed`, `aria-haspopup`) to distinguish content tabs from global menus. Ensure config parsers preserve internal quotes for valid CSS selectors.
